@@ -7,13 +7,12 @@ import { ComfyWidgets } from "../../scripts/widgets.js";
 // Rows that do nothing in the current setup are hidden (items box when a file
 // is used, file dropdown when file_path is set, control_after_generate when seed
 // is wired; the seed row stays, it holds the input socket),
-// and a pinned node gets a gold outline + 📌. `enabled` is always hidden (bypass
-// does the same); old workflows with enabled = false are switched to bypass.
+// and the node gets a canvas cue when disabled or pinned.
 
 const PREVIEW_URL = "/bby_nodes/concept_list/preview";
 const NO_FILE = "(none)";
 const PIN_COLOR = "#e0b030";
-const MODE_BYPASS = 4;
+const DISABLED_COLOR = "#f87171";
 
 function widget(node, name) {
 	return node.widgets?.find((w) => w.name === name);
@@ -21,6 +20,11 @@ function widget(node, name) {
 
 function pinValue(node) {
 	return String(widget(node, "pin")?.value ?? "").trim();
+}
+
+function isDisabled(node) {
+	return widget(node, "enabled")?.value === false &&
+		!node.inputs?.some((i) => i.widget?.name === "enabled" && i.link != null);
 }
 
 function statusLine(node) {
@@ -35,14 +39,17 @@ function statusLine(node) {
 
 function render(node) {
 	const parts = [];
-	const pin = pinValue(node);
+	const disabled = isDisabled(node);
+	const pin = disabled ? "" : pinValue(node);
 	const status = statusLine(node);
-	if (pin && node.bbyStatus !== "pinned") {
+	if (disabled) {
+		parts.push("Disabled — this list is skipped.");
+	} else if (pin && node.bbyStatus !== "pinned") {
 		// Not run with this pin yet (or the last run didn't use it).
 		parts.push(`📌 pinned: ${pin}`);
 		if (status) parts.push(`last run: ${status}`);
 	} else if (status) {
-		parts.push(status);
+		parts.push(node.bbyStatus === "disabled" ? `last run: ${status}` : status);
 	}
 	// The list doesn't matter while pinned; only its size is shown.
 	if (node.bbyList) parts.push(pin ? node.bbyList.split("\n")[0] : node.bbyList);
@@ -64,7 +71,7 @@ function repairShifted(node) {
 }
 
 // Hide rows that have no effect, then fit the node's height to what's left.
-function updateLayout(node) {
+function updateLayout(node, ensureFit = false) {
 	const file = widget(node, "file");
 	const filePath = String(widget(node, "file_path")?.value ?? "").trim();
 	const usesFile = !!filePath || (file && file.value !== NO_FILE);
@@ -75,7 +82,6 @@ function updateLayout(node) {
 		items: usesFile,
 		file: !!filePath,
 		control_after_generate: seedLinked,
-		enabled: true,
 	};
 	let changed = false;
 	for (const [name, hide] of Object.entries(want)) {
@@ -86,7 +92,7 @@ function updateLayout(node) {
 		}
 	}
 
-	if (changed) fitHeight(node, true);
+	if (changed || ensureFit) fitHeight(node, changed);
 	render(node);
 }
 
@@ -140,22 +146,38 @@ function scheduleRefresh(node) {
 
 function drawCues(node, ctx) {
 	if (node.flags?.collapsed) return;
+	const disabled = isDisabled(node);
+	if (!disabled && !pinValue(node)) return;
 	const titleH = LiteGraph.NODE_TITLE_HEIGHT;
 	const [w, h] = node.size;
 
-	if (pinValue(node)) {
-		ctx.save();
-		ctx.strokeStyle = PIN_COLOR;
-		ctx.lineWidth = 2;
+	ctx.save();
+	ctx.strokeStyle = disabled ? DISABLED_COLOR : PIN_COLOR;
+	ctx.lineWidth = disabled ? 3 : 2;
+	if (disabled) ctx.setLineDash([6, 4]);
+	ctx.beginPath();
+	ctx.roundRect(-1, -titleH - 1, w + 2, h + titleH + 2, 9);
+	ctx.stroke();
+	ctx.textBaseline = "middle";
+	if (disabled) {
+		const label = "DISABLED";
+		ctx.font = `bold ${Math.round(titleH * 0.42)}px sans-serif`;
+		ctx.textAlign = "center";
+		const badgeW = ctx.measureText(label).width + 12;
+		const badgeH = titleH * 0.65;
+		const badgeX = w - badgeW - 6;
+		ctx.fillStyle = DISABLED_COLOR;
 		ctx.beginPath();
-		ctx.roundRect(-1, -titleH - 1, w + 2, h + titleH + 2, 9);
-		ctx.stroke();
+		ctx.roundRect(badgeX, -(titleH + badgeH) / 2, badgeW, badgeH, 4);
+		ctx.fill();
+		ctx.fillStyle = "#211315";
+		ctx.fillText(label, badgeX + badgeW / 2, -titleH / 2);
+	} else {
 		ctx.font = `${Math.round(titleH * 0.55)}px sans-serif`;
 		ctx.textAlign = "right";
-		ctx.textBaseline = "middle";
 		ctx.fillText("📌", w - 8, -titleH / 2);
-		ctx.restore();
 	}
+	ctx.restore();
 }
 
 app.registerExtension({
@@ -182,6 +204,7 @@ app.registerExtension({
 			const hooks = {
 				file: () => (scheduleRefresh(node), updateLayout(node)),
 				file_path: () => (scheduleRefresh(node), updateLayout(node)),
+				enabled: () => render(node),
 				pin: () => updateLayout(node),
 			};
 			for (const [name, hook] of Object.entries(hooks)) {
@@ -196,7 +219,7 @@ app.registerExtension({
 			}
 
 			scheduleRefresh(this);
-			setTimeout(() => updateLayout(this));
+			setTimeout(() => updateLayout(this, true));
 			return r;
 		};
 
@@ -204,14 +227,9 @@ app.registerExtension({
 		nodeType.prototype.onConfigure = function () {
 			const r = onConfigure?.apply(this, arguments);
 			repairShifted(this);
-			const enabled = widget(this, "enabled");
-			if (enabled?.value === false) {
-				enabled.value = true;
-				this.mode = MODE_BYPASS;
-			}
 			scheduleRefresh(this);
 			// Links are restored after configure; wait for them before checking the seed input.
-			setTimeout(() => updateLayout(this));
+			setTimeout(() => updateLayout(this, true));
 			return r;
 		};
 
