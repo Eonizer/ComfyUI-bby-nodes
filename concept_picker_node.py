@@ -15,7 +15,7 @@ Code picks the concepts, the LLM only writes the prompt.
   Prompt Builder    turns the chain into user_prompt + system_prompt strings
                     for any LLM node (e.g. "OpenAI API - Chat Completion").
   Aspect Ratio      reads an [AR:2:3] tag from the LLM reply, outputs the matching
-  From Text         "Resolution (CRT)" dropdown value + the reply with the tag removed.
+  From Text         core "Resolution Selector" dropdown value + the reply with the tag removed.
 """
 
 import math
@@ -267,13 +267,11 @@ class ConceptPromptBuilder:
         return (user, system, summary)
 
 
-# Must match the "Resolution (CRT)" dropdown exactly.
-CRT_RATIOS = [
+# Must match the core "Resolution Selector" (comfy_extras/nodes_resolution.py) dropdown exactly.
+CORE_RATIOS = [
     "1:1 (Square)",
-    "2:3 (Portrait)", "3:4 (Portrait)", "4:5 (Portrait)", "5:7 (Portrait)", "5:8 (Portrait)",
-    "7:9 (Portrait)", "9:16 (Portrait)", "9:19 (Portrait)", "9:21 (Portrait)",
-    "3:2 (Landscape)", "4:3 (Landscape)", "5:3 (Landscape)", "5:4 (Landscape)", "7:5 (Landscape)",
-    "8:5 (Landscape)", "9:7 (Landscape)", "16:9 (Landscape)", "19:9 (Landscape)", "21:9 (Landscape)",
+    "2:3 (Portrait Photo)", "3:4 (Portrait Standard)", "9:16 (Portrait Widescreen)",
+    "3:2 (Photo)", "4:3 (Standard)", "16:9 (Widescreen)", "21:9 (Ultrawide)",
 ]
 
 AR_TAG = re.compile(r"\[\s*AR\s*:\s*(\d+)\s*[:x]\s*(\d+)\s*\]", re.IGNORECASE)
@@ -284,10 +282,11 @@ def _ratio_value(label):
     return int(w) / int(h)
 
 
-def _closest_crt(w, h):
-    """Snap any ratio (e.g. 1:2) to the nearest one the CRT node offers."""
-    target = math.log(w / h)
-    return min(CRT_RATIOS, key=lambda r: abs(math.log(_ratio_value(r)) - target))
+def _closest_ratio(label):
+    """Snap any ratio label (e.g. '1:2' or an old saved value) to the nearest one the core node offers."""
+    w, h = label.split(" ")[0].split(":")
+    target = math.log(int(w) / int(h))
+    return min(CORE_RATIOS, key=lambda r: abs(math.log(_ratio_value(r)) - target))
 
 
 class AspectRatioFromText:
@@ -296,14 +295,14 @@ class AspectRatioFromText:
         return {
             "required": {
                 "text": ("STRING", {"forceInput": True}),
-                "default_ratio": (CRT_RATIOS, {"default": "1:1 (Square)",
+                "default_ratio": (CORE_RATIOS, {"default": "1:1 (Square)",
                                                "tooltip": "Used when the text has no [AR:w:h] tag."}),
                 "megapixels": ("FLOAT", {"default": 1.0, "min": 0.1, "max": 32.0, "step": 0.1}),
                 "divisible_by": ("INT", {"default": 16, "min": 1, "max": 256}),
             },
         }
 
-    RETURN_TYPES = (CRT_RATIOS, "STRING", "STRING", "INT", "INT")
+    RETURN_TYPES = (CORE_RATIOS, "STRING", "STRING", "INT", "INT")
     RETURN_NAMES = ("aspect_ratio", "clean_text", "ratio", "width", "height")
     FUNCTION = "run"
     CATEGORY = "bbyNodes"
@@ -311,9 +310,10 @@ class AspectRatioFromText:
     def run(self, text, default_ratio, megapixels, divisible_by):
         match = AR_TAG.search(text)
         if match and int(match.group(1)) > 0 and int(match.group(2)) > 0:
-            label = _closest_crt(int(match.group(1)), int(match.group(2)))
+            label = _closest_ratio(f"{match.group(1)}:{match.group(2)}")
         else:
-            label = default_ratio
+            # Snap too: workflows saved before this node targeted the core node may hold old labels.
+            label = _closest_ratio(default_ratio)
 
         # Remove every tag so it never reaches the image model.
         clean = AR_TAG.sub("", text)
