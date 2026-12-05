@@ -15,6 +15,14 @@ Restart ComfyUI.
 
 ## Nodes
 
+### k34 bridge
+
+Receive an image and tag text from k34 into designated **Load Image** and STRING
+widgets in the currently open workflow, preserving existing connections. A
+frontend extension supplies target selection and acknowledges applied updates.
+Queue after receive is configurable and enabled by default; ComfyUI Auto Queue
+is supported. See [setup, connection settings and sender API](docs/k34-bridge.md).
+
 ### TagFilterNode
 
 Filters a comma/newline-separated list of tags against a reference tag list.
