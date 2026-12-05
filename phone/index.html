@@ -43,14 +43,44 @@
   #bar > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
   #prog-text { font-size: 13px; color: var(--dim); display: flex; justify-content: space-between; gap: 8px; }
 
-  #preview { display: none; width: 100%; border-radius: 10px; background: var(--panel); }
+  #preview { display: none; width: 100%; max-height: 55vh; object-fit: contain; border-radius: 10px; background: var(--panel); }
   #preview.on { display: block; }
+
+  /* Parameters panel — widgets renamed with a 📱 / [phone] prefix on desktop. */
+  #params { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  #params[hidden] { display: none; }
+  #params-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 8px 14px;
+    background: none; border: 0; color: var(--text); font: inherit; font-weight: 600; text-align: left; }
+  #params-toggle .chev { margin-left: auto; color: var(--dim); transition: transform .15s; }
+  #params.open #params-toggle .chev { transform: rotate(180deg); }
+  #params-toggle span:nth-child(2) { color: var(--dim); font-size: 13px; font-weight: 400; }
+  #params-body { display: none; flex-direction: column; gap: 14px; padding: 4px 14px 14px; }
+  #params.open #params-body { display: flex; }
+  #params-body fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  #params-body fieldset > legend { display: flex; justify-content: space-between; align-items: baseline; width: 100%;
+    color: var(--dim); font-size: 13px; font-weight: 600; padding: 0 0 2px; }
+  #params-body legend button { background: none; border: 0; color: var(--accent); font-size: 12px; font-weight: 400; padding: 4px; }
+  .prow { display: flex; flex-direction: column; gap: 4px; }
+  .prow .plabel { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--dim); }
+  .prow .plabel output { color: var(--text); font-variant-numeric: tabular-nums; }
+  .prow input[type=range] { width: 100%; accent-color: var(--accent); height: 36px; margin: 0; }
+  .prow input[type=text], .prow input[type=number], .prow select, .prow textarea {
+    border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    font: inherit; padding: 10px 12px; min-width: 0; }
+  .prow textarea { min-height: 92px; resize: vertical; }
+  .prow select { height: 46px; }
+  .prow input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); margin: 8px 0; }
+  .prow .seedrow { display: flex; gap: 8px; align-items: center; }
+  .prow .seedrow input[type=number] { flex: 1; }
+  .prow .seedrow button { width: 48px; height: 46px; flex: none; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font-size: 20px; }
+  .prow .seedrow button:active { background: var(--line); }
 
   #gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
   #gallery .item { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--panel); }
   #gallery img, #gallery video { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #gallery .item.big { grid-column: 1 / -1; aspect-ratio: auto; }
-  #gallery .item.big img, #gallery .item.big video { height: auto; object-fit: contain; }
+  #gallery .item.big { grid-column: 1 / -1; aspect-ratio: auto; display: flex; justify-content: center; }
+  #gallery .item.big img, #gallery .item.big video { width: auto; max-width: 100%; height: auto; max-height: 78vh; object-fit: contain; }
   #gallery .item.text { grid-column: 1 / -1; aspect-ratio: auto; padding: 10px 12px; border: 1px solid var(--line); }
   #gallery .item.text b { display: block; font-size: 12px; color: var(--dim); font-weight: 500; margin-bottom: 4px; }
   #gallery .item.text pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 14px/1.45 inherit;
@@ -94,6 +124,10 @@
     <select id="workflow" aria-label="Workflow"><option>Loading workflows…</option></select>
     <button class="icon-btn" id="refresh" title="Reload workflow from server">↻</button>
   </div>
+  <section id="params" hidden>
+    <button id="params-toggle">⚙ Parameters <span id="params-count"></span><span class="chev">▾</span></button>
+    <div id="params-body"></div>
+  </section>
   <div id="status">Starting ComfyUI…</div>
   <div id="progress">
     <div id="bar"><div></div></div>
@@ -117,6 +151,7 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     dot: $("dot"), workflow: $("workflow"), refresh: $("refresh"), status: $("status"),
+    params: $("params"), paramsToggle: $("params-toggle"), paramsCount: $("params-count"), paramsBody: $("params-body"),
     progress: $("progress"), bar: $("bar").firstElementChild, progNode: $("prog-node"), progNum: $("prog-num"),
     preview: $("preview"), gallery: $("gallery"), galleryHead: $("gallery-head"), clear: $("clear"),
     run: $("run"), stop: $("stop"), viewer: $("viewer"), frame: $("comfy"),
@@ -124,6 +159,8 @@
 
   const LS_WORKFLOW = "bby_phone.workflow";
   const LS_RESULTS = "bby_phone.results";
+  const LS_PARAMS_OPEN = "bby_phone.paramsOpen";
+  const paramsLS = (path) => `bby_phone.params.${path}`;
   // Put this in a node's title (desktop UI) to make it the only result shown here.
   // On a subgraph node it marks every output inside it.
   const MARK = /\s*(\[phone\]|📱)\s*/i;
@@ -251,6 +288,331 @@
     return set;
   }
 
+  // ---------- parameters ----------
+  // Widgets renamed on desktop (right-click → Rename Widget) with the same
+  // 📱 / [phone] mark used for outputs appear here as touch controls. Renaming
+  // only sets the widget's display label — the API name the prompt is built
+  // from is untouched — and the label is saved with the workflow.
+
+  let params = [];
+  let paramDefs = {};          // pristine workflow values, captured before restore
+
+  const linksOf = (o) => {
+    let l = o?.link ?? o?.widget?.link;
+    if (l == null && o?.links != null) l = Array.isArray(o.links) ? [...o.links] : [...(o.links ?? [])];
+    return Array.isArray(l) ? l.filter((x) => x != null) : l != null ? [l] : [];
+  };
+
+  function widgetConnected(node, w) {
+    if (linksOf(w.slot).length || linksOf(w.options).length) return true;
+    for (const s of node.inputs ?? [])
+      if (s.name === w.name && (linksOf(s).length || linksOf(s?.widget).length)) return true;
+    return false;
+  }
+
+  const comboValues = (o) => {
+    const raw = o?.type === "combo" && Array.isArray(o.values) ? o.values
+      : Array.isArray(o?.values) && !("min" in (o ?? {})) ? o.values : null;
+    if (!raw?.length) return null;
+    const norm = (it) => (it && typeof it === "object"
+      ? { label: String(it.content ?? it.label ?? it.value ?? ""), value: it.value ?? it.content ?? it.label ?? "" }
+      : { label: String(it), value: String(it) });
+    return { values: raw.map(norm), strings: raw.every((it) => typeof it === "string") };
+  };
+
+  function classifyParam(node, w) {
+    const o = w.options ?? {};
+    const type = String(w.type ?? "").toLowerCase();
+    const combo = comboValues(o);
+    const isBool = type === "toggle" || typeof w.value === "boolean"
+      || (combo?.strings && combo.values.length === 2
+        && combo.values.some((v) => v.value === "true") && combo.values.some((v) => v.value === "false"));
+    if (isBool) return { kind: "bool", boolStrings: combo?.strings === true && typeof w.value !== "boolean" };
+    if (type === "combo" && combo) return { kind: "combo", combo };
+    if (type === "number" || (typeof w.value === "number" && !combo)) {
+      const isInt = type === "int" || (o.precision === 0 && !combo);
+      const seed = /^noise_?seed$|^seed$/i.test(w.name ?? "")
+        || (isInt && (node.widgets ?? []).some((x) => x.name === "control_after_generate"));
+      if (seed) return { kind: "seed" };
+      const min = Number.isFinite(o.min) ? o.min : Math.min(0, Number(w.value) || 0);
+      const max = Number.isFinite(o.max) ? o.max : Math.max(100, Number(w.value) || 0);
+      const step = Number.isFinite(o.step) && o.step > 0 ? o.step : (isInt || !Number.isFinite(o.precision) ? 1 : Math.pow(10, -o.precision));
+      if (max > min && (max - min) / step <= 2000) return { kind: "range", min, max, step, isInt };
+      return { kind: "number", min: Number.isFinite(o.min) ? o.min : undefined, max: Number.isFinite(o.max) ? o.max : undefined, step };
+    }
+    if (type.includes("text") || type.includes("string") || typeof w.value === "string")
+      return { kind: "text", multiline: o.multiline === true };
+    return null;
+  }
+
+  // Renamed widgets store the label on their input slot in the workflow JSON;
+  // accept it from the widget or its mirrored slot so the mark never misses.
+  function markedLabel(node, w) {
+    if (w.label != null && MARK.test(String(w.label))) return String(w.label);
+    for (const s of node.inputs ?? [])
+      if (s.name === w.name && s.label != null && MARK.test(String(s.label))) return String(s.label);
+    return null;
+  }
+
+  function collectParams() {
+    const out = [];
+    for (const node of app.rootGraph._nodes ?? app.rootGraph.nodes ?? []) {
+      for (const w of node.widgets ?? []) {
+        if (!w?.name || w.type === "control_after_generate" || w.hidden || w.options?.serialize === false) continue;
+        const label = markedLabel(node, w);
+        if (!label) continue;
+        if (widgetConnected(node, w)) continue;
+        const info = classifyParam(node, w);
+        if (!info) continue;
+        out.push({ node, w, key: `${node.id}|${w.name}`, label: cleanTitle(label) || w.name, ...info });
+      }
+    }
+    return out;
+  }
+
+  function setParamValue(p, v, fireCallback = true) {
+    try {
+      p.w.value = v;
+      if (fireCallback) p.w.callback?.(v, app, p.node);
+      const slot = (p.node.inputs ?? []).find((s) => s.name === p.w.name);
+      if (slot?.widget && slot.widget !== p.w) slot.widget.value = v;
+    } catch (e) {
+      setStatus(`Could not set ${p.label}: ${e.message || e}`, true);
+      return false;
+    }
+    try { app.graph?.setDirty?.(true); } catch {}
+    return true;
+  }
+
+  function randomSeed(w) {
+    const o = w.options ?? {};
+    const max = Number.isFinite(o.max) ? Math.min(o.max, 2 ** 53 - 1) : 2 ** 53 - 1;
+    const min = Number.isFinite(o.min) ? o.min : 0;
+    return Math.floor(min + Math.random() * (max - min + 1));
+  }
+
+  function applyParamInput(p, input) {
+    const o = p.w.options ?? {};
+    let v = input.value;
+    let good = true;
+    if (p.kind === "bool") v = input.checked;
+    else if (p.kind === "seed") { v = Number(v); good = Number.isFinite(v); if (good) v = Math.trunc(v); }
+    else if (p.kind === "range" || p.kind === "number") {
+      v = Number(v); good = Number.isFinite(v);
+      if (good && p.kind === "range") v = Math.min(p.max, Math.max(p.min, v));
+    }
+    if (good && setParamValue(p, v)) {
+      const out = input.closest(".prow")?.querySelector("output");
+      if (out) out.textContent = p.kind === "range" ? fmtRange(v, p) : String(v);
+      saveParamValue(p, input.checked ?? v);
+    }
+  }
+
+  const decPlaces = (step) => Math.max(0, -Math.floor(Math.log10(Math.max(1e-9, step))));
+  const fmtRange = (v, p) => String(p.isInt ? Math.trunc(v) : v.toFixed(decPlaces(p.step)));
+
+  function boolValue(p) {
+    const v = p.w.value;
+    if (typeof v === "boolean") return v;
+    if (typeof v === "string") return v === "true" || v === "True";
+    return !!v;
+  }
+  function boolSend(p, checked) {
+    if (p.boolStrings || typeof p.w.value === "string") return checked ? "true" : "false";
+    return checked;
+  }
+
+  function makeControl(p) {
+    let input;
+    const onChange = (e) => applyParamInput(p, input);
+    const onSlide = () => {
+      if (input.matches(":active")) return; // keep focus/scroll usable while dragging
+      applyParamInput(p, input);
+    };
+    switch (p.kind) {
+      case "range": {
+        input = document.createElement("input");
+        input.type = "range";
+        input.min = String(p.min); input.max = String(p.max); input.step = String(p.step);
+        input.value = String(Math.min(p.max, Math.max(p.min, Number(p.w.value) ?? p.min)));
+        input.addEventListener("input", onSlide);
+        input.addEventListener("change", onChange);
+        break;
+      }
+      case "number": {
+        input = document.createElement("input");
+        input.type = "number";
+        if (p.min != null) input.min = String(p.min);
+        if (p.max != null) input.max = String(p.max);
+        if (p.step) input.step = String(p.step);
+        input.value = String(p.w.value ?? "");
+        input.addEventListener("change", onChange);
+        break;
+      }
+      case "seed": {
+        input = document.createElement("input");
+        input.type = "number";
+        input.step = "1";
+        input.value = String(p.w.value ?? 0);
+        input.addEventListener("change", onChange);
+        const dice = document.createElement("button");
+        dice.type = "button";
+        dice.textContent = "🎲";
+        dice.setAttribute("aria-label", `New random ${p.label}`);
+        dice.onclick = () => {
+          const v = randomSeed(p.w);
+          if (setParamValue(p, v)) { input.value = String(v); input.dispatchEvent(new Event("change")); }
+        };
+        const row = document.createElement("div");
+        row.className = "seedrow";
+        row.append(input, dice);
+        input._row = row;
+        break;
+      }
+      case "bool": {
+        input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = boolValue(p);
+        input.addEventListener("change", onChange);
+        break;
+      }
+      case "combo": {
+        input = document.createElement("select");
+        const vals = [...p.combo.values];
+        const cur = p.w.value;
+        if (cur != null && !vals.some((x) => String(x.value) === String(cur)))
+          vals.unshift({ label: String(cur), value: String(cur) });
+        for (const x of vals) {
+          const opt = document.createElement("option");
+          opt.value = x.value;
+          opt.textContent = x.label;
+          input.appendChild(opt);
+        }
+        input.value = String(cur ?? p.combo.values[0]?.value ?? "");
+        input.addEventListener("change", onChange);
+        break;
+      }
+      default: {
+        input = p.multiline ? document.createElement("textarea") : document.createElement("input");
+        if (!p.multiline) input.type = "text";
+        input.value = String(p.w.value ?? "");
+        input.addEventListener("change", onChange);
+        break;
+      }
+    }
+    return input;
+  }
+
+  function renderParams() {
+    els.paramsBody.innerHTML = "";
+    els.paramsCount.textContent = params.length ? `(${params.length})` : "";
+    if (!params.length) { els.params.hidden = true; els.params.classList.remove("open"); return; }
+    els.params.hidden = false;
+    els.params.classList.toggle("open", !!store.get(LS_PARAMS_OPEN, false));
+
+    let fieldset = null, title = null;
+    const addGroupHeader = (text) => {
+      if (title === text && fieldset) return;
+      title = text;
+      fieldset = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      const label = document.createElement("span");
+      label.textContent = text;
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.textContent = "Reset";
+      reset.onclick = () => resetGroup(text);
+      legend.append(label, reset);
+      fieldset.append(legend);
+      els.paramsBody.appendChild(fieldset);
+    };
+
+    for (const p of params) {
+      const t = cleanTitle(p.node.title ?? "") || p.node.type;
+      addGroupHeader(t);
+      const row = document.createElement("label");
+      row.className = "prow";
+      const lab = document.createElement("span");
+      lab.className = "plabel";
+      const name = document.createElement("span");
+      name.textContent = p.label;
+      lab.append(name);
+      const input = makeControl(p);
+      if (p.kind === "range" || (p.kind === "number" && input.type === "number")) {
+        const out = document.createElement("output");
+        out.textContent = p.kind === "range" ? fmtRange(Number(input.value), p) : String(p.w.value ?? "");
+        lab.append(out);
+      }
+      row.append(lab);
+      row.append(input._row ?? input);
+      fieldset.appendChild(row);
+    }
+  }
+
+  function resetGroup(title) {
+    const saved = store.get(paramsLS(loadedPath), {});
+    for (const p of params) {
+      if ((cleanTitle(p.node.title ?? "") || p.node.type) !== title || !(p.key in saved)) continue;
+      delete saved[p.key];
+      if (p.key in paramDefs) setParamValue(p, paramDefs[p.key]);
+    }
+    store.set(paramsLS(loadedPath), saved);
+    renderParams();
+  }
+
+  function saveParamValue(p, v) {
+    if (!loadedPath) return;
+    try {
+      const saved = store.get(paramsLS(loadedPath), {});
+      saved[p.key] = typeof v === "boolean" || typeof v === "string" || typeof v === "number" ? v : String(v);
+      store.set(paramsLS(loadedPath), saved);
+    } catch {}
+  }
+
+  function restoreParamValues() {
+    const saved = store.get(paramsLS(loadedPath), {});
+    for (const p of params) {
+      if (!(p.key in saved)) continue;
+      const sv = saved[p.key];
+      if (p.kind === "seed") {
+        // Only honour a saved seed when its control_after_generate keeps it fixed;
+        // randomize/increment modes were just stepped by stepSeedControls().
+        const sib = (p.node.widgets ?? []).find((x) => x.name === "control_after_generate");
+        if (sib && sib.value !== "fixed") continue;
+        const v = Number(sv);
+        if (Number.isFinite(v)) setParamValue(p, Math.trunc(v));
+        continue;
+      }
+      if (p.kind === "bool") { setParamValue(p, boolSend(p, sv === true || sv === "true")); continue; }
+      if (p.kind === "combo") {
+        if (p.combo.values.some((x) => String(x.value) === String(sv))) setParamValue(p, sv);
+        continue;
+      }
+      if (p.kind === "range" || p.kind === "number" || p.kind === "seed") {
+        const v = Number(sv);
+        if (Number.isFinite(v)) setParamValue(p, p.kind === "range" ? Math.min(p.max, Math.max(p.min, v)) : v);
+        continue;
+      }
+      if (typeof sv === "string") setParamValue(p, sv);
+    }
+  }
+
+  function buildParams() {
+    params = app ? collectParams() : [];
+    paramDefs = {};
+    for (const p of params) {
+      try { paramDefs[p.key] = structuredClone(p.w.value); } catch { paramDefs[p.key] = String(p.w.value); }
+    }
+    if (params.length) restoreParamValues();
+    renderParams();
+  }
+
+  els.paramsToggle.addEventListener("click", () => {
+    const open = !els.params.classList.contains("open");
+    els.params.classList.toggle("open", open);
+    store.set(LS_PARAMS_OPEN, open);
+  });
+
   function loadSelected() {
     const path = els.workflow.value;
     if (!app || !path) return Promise.resolve();
@@ -263,10 +625,16 @@
         stepSeedControls();
         loadedPath = path;
         loadedActive = activePath();
+        buildParams();
         const marked = markedTitles();
-        setStatus(marked.length ? `Ready · showing ${marked.join(", ")}` : "Ready");
+        const bits = [];
+        if (marked.length) bits.push(`showing ${marked.join(", ")}`);
+        if (params.length) bits.push(`${params.length} params`);
+        setStatus(bits.length ? `Ready · ${bits.join(" · ")}` : "Ready");
       } catch (e) {
         loadedPath = null;
+        params = [];
+        renderParams();
         setStatus(`Could not load workflow: ${e.message || e}`, true);
       }
     })();
